@@ -76,7 +76,11 @@ button.big { padding: 10px; font-size: 15px; }
 .waypoint {
   width: 100%; height: 100%; display: grid; place-items: center; border-radius: 50%;
   background: var(--c, var(--accent)); color: #111; font-size: 10px; font-weight: 700;
-  border: 2px solid #111;
+  border: 2px solid #111; position: relative;
+}
+.waypoint span {
+  position: absolute; left: calc(100% + 6px); top: 50%; transform: translateY(-50%);
+  color: #fff; font-size: 12px; font-weight: 600; white-space: nowrap; text-shadow: 0 0 3px #000, 0 0 3px #000;
 }
 .player { position: relative; }
 .player .arrow { width: 28px; height: 28px; filter: drop-shadow(0 0 2px #000); }

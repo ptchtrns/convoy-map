@@ -322,12 +322,31 @@ function markDirty() {
   refreshLegs();
 }
 
-function waypointIcon(i, color) {
+function waypointIcon(i, color, label) {
+  const text = label ? `<span>${escapeHtml(label)}</span>` : '';
   return L.divIcon({
     className: '',
-    html: `<div class="waypoint" style="--c:${color}">${i + 1}</div>`,
+    html: `<div class="waypoint" style="--c:${color}">${i + 1}${text}</div>`,
     iconSize: [20, 20],
   });
+}
+
+function nearestCity(pt) {
+  let best = null;
+  let bestDist = Infinity;
+  for (const c of cities) {
+    const d = (c.pos[0] - pt[0]) ** 2 + (c.pos[1] - pt[1]) ** 2;
+    if (d < bestDist) { bestDist = d; best = c; }
+  }
+  return best?.label;
+}
+
+// "Start: Algeciras" / "Finish: Honningsvåg" next to the first and last waypoint.
+function endpointLabel(i) {
+  if (!showLabels || active.points.length < 2) return null;
+  const kind = i === 0 ? 'Start' : i === active.points.length - 1 ? 'Finish' : null;
+  const city = kind && nearestCity(active.points[i]);
+  return city ? `${kind}: ${city}` : null;
 }
 
 // Insert a waypoint into the leg whose drawn line is closest to the click.
@@ -363,7 +382,7 @@ function renderRoute() {
     const isEnd = i === 0 || i === active.points.length - 1;
     if (!editing && !isEnd) return;
     const marker = L.marker(toLatLng(pt), {
-      icon: waypointIcon(i, active.color), draggable: editing, interactive: editing, keyboard: false,
+      icon: waypointIcon(i, active.color, endpointLabel(i)), draggable: editing, interactive: editing, keyboard: false,
     }).addTo(routeLayer);
     if (!editing) return;
     marker.on('drag', (e) => {
@@ -383,7 +402,7 @@ function renderRoute() {
     L.marker(toLatLng(stop.point), {
       icon: L.divIcon({
         className: 'rest-stop',
-        html: `<div><b>P</b><span>${escapeHtml(stop.name)}</span></div>`,
+        html: `<div><b>P</b>${showLabels ? `<span>${escapeHtml(stop.name)}</span>` : ''}</div>`,
         iconSize: [0, 0],
       }),
       interactive: false, keyboard: false, zIndexOffset: 500,
@@ -644,6 +663,7 @@ function wireUi() {
   $('labels').addEventListener('change', (e) => {
     showLabels = e.target.checked;
     updateCityLabelVisibility();
+    renderRoute();
   });
 
   const findCity = () => cities.find((c) => c.label.toLowerCase() === $('city-search').value.trim().toLowerCase());
