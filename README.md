@@ -18,10 +18,11 @@ npm start            # http://127.0.0.1:8080
 
 `PORT=9000 npm start` changes the port. `HOST=0.0.0.0 npm start` exposes it on your LAN (there is no login, so anyone who can reach it can edit routes).
 
-Tiles are downloaded from GitHub on first view and cached in `cache/`; after that, areas you have already viewed load offline. Routes are stored in `data/routes.json`.
+Tiles are downloaded from GitHub on first view and cached in `cache/`; after that, areas you have already viewed load offline. Routes are stored in `data/routes.json`. The local server is single-user: every saved route is listed and editable.
 
 ## Features
 
+- **Start screen:** opening the site without URL parameters shows a dialog to pick the route (the event route by default), map data and an optional TruckersMP ID or name, then *Open the map* or set up a stream overlay (with a player it stays centred on them, without one it shows the whole route; *Copy URL* gives the link for an OBS Browser Source). Everything else is in the side menu behind the **☰ Menu** button.
 - **Map data:** TruckersMP map (default), base game with all DLC, or ProMods variants.
 - **Zoom:** preset buttons (Europe / Country / Region / City / Street), mouse wheel and +/− in 0.25–0.5 steps, up to 2 levels past native tile detail.
 - **Custom routes:** *New* → *Edit waypoints* → click the map to add points, drag to move, click the line to insert, right-click a point to remove. *+ City* appends the city chosen in *Find city*. *Save* stores the route on the server. With *Follow roads* on, each leg between waypoints takes the fastest road route (one-way roads and ferries included); add waypoints to force a different road. Without road data the route is drawn as straight lines. Lengths are shown at the in-game 1:19 scale and are approximate (cities use a different scale in-game, and ferry crossings are counted).
@@ -42,6 +43,21 @@ Tiles are downloaded from GitHub on first view and cached in `cache/`; after tha
 | `bg` | `transparent` (roads only) or `dark` (with country background) |
 | `shape` | `rect` or `circle` (minimap) |
 | `labels` | `1` / `0` city names |
+
+## Hosting on Cloudflare
+
+The hosted site (https://convoy2027.ptchtrns.com) runs as a Cloudflare Worker (`worker/index.mjs`, config in `wrangler.jsonc`):
+
+```bash
+npm run dev:cf    # local Worker with simulated KV
+npm run deploy    # build dist/ and deploy
+```
+
+`npm run build:site` assembles `dist/` (the app, Leaflet, `roadgraph/europe.bin` if built, and the presets) as static assets. The Worker proxies `/tiles/*` and `/meta/*` from GitHub with edge caching and stores saved routes in the `ROUTES` KV namespace. Route validation is shared with the local server in `lib/routes.mjs`.
+
+There are no accounts. Each browser keeps a random token in localStorage and only it can list, change or delete the routes it saved; anyone with a route's link can view it (overlays need that) and save their own copy. Clearing browser data loses edit access to those routes. Saves are rate-limited per IP (best effort).
+
+Free-plan limits to keep in mind: 100,000 Worker requests per day (every map tile counts, static files do not) and 1,000 KV writes per day (a save is two writes).
 
 ## Notes
 

@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "convoy-map",
+  "main": "worker/index.mjs",
+  "compatibility_date": "2026-08-20",
+  "routes": [{ "pattern": "convoy2027.ptchtrns.com", "custom_domain": true }],
+  "assets": {
+    // built by `npm run build:site`
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/tiles/*", "/meta/*"]
+  },
+  "kv_namespaces": [{ "binding": "ROUTES", "id": "6fdcc2c61ed54e2d8059b07077ced28f" }],
+  // per-IP limit on route saves and deletes
+  "ratelimits": [{ "name": "WRITE_LIMIT", "namespace_id": "2027", "simple": { "limit": 20, "period": 60 } }],
+  "observability": { "enabled": true }
+}

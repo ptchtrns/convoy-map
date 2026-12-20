@@ -10,6 +10,8 @@
 <body>
   <div id="map"></div>
 
+  <button id="menu-toggle" aria-controls="panel" aria-expanded="false">☰ Menu</button>
+
   <aside id="panel">
     <h1>ETS2 Navigator</h1>
 
@@ -94,6 +96,42 @@
       <div class="hint">Uses the current zoom, view, route and tracked player. Paste into an OBS Browser Source.</div>
     </section>
   </aside>
+
+  <dialog id="start" aria-labelledby="start-title">
+    <h1 id="start-title">ETS2 Navigator</h1>
+    <label>Route <select id="start-route"></select></label>
+    <label>Map data <select id="start-tiles"></select></label>
+    <label>TruckersMP ID or exact name <span class="hint">(optional)</span>
+      <input id="start-tmp" placeholder="e.g. 1234567" autocomplete="off">
+    </label>
+    <div class="hint">Shows that player live on the map; the overlay stays centred on them.</div>
+    <button id="start-map" class="primary big">Open the map</button>
+
+    <form id="start-overlay">
+      <h2>Stream overlay</h2>
+      <div class="hint">Without a player the overlay shows the whole route.</div>
+      <div class="row">
+        <label>Background
+          <select id="start-bg">
+            <option value="dark">Dark with countries</option>
+            <option value="transparent">Transparent</option>
+          </select>
+        </label>
+        <label>Shape
+          <select id="start-shape">
+            <option value="rect">Rectangle</option>
+            <option value="circle">Circle</option>
+          </select>
+        </label>
+      </div>
+      <div class="row">
+        <button type="submit" class="primary">Open overlay</button>
+        <button type="button" id="start-copy">Copy URL</button>
+      </div>
+      <input id="start-url" readonly aria-label="Overlay URL">
+      <div class="hint">Paste the URL into an OBS Browser Source.</div>
+    </form>
+  </dialog>
 
   <script src="/vendor/leaflet/leaflet.js"></script>
   <script type="module" src="/app.js"></script>

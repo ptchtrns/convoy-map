@@ -7,12 +7,18 @@
   "scripts": {
     "start": "node server.mjs",
     "build:roads": "node --max-old-space-size=8192 tools/build-road-graph.mjs",
-    "bake:preset": "node tools/bake-preset.mjs"
+    "bake:preset": "node tools/bake-preset.mjs",
+    "build:site": "node tools/build-site.mjs",
+    "dev:cf": "npm run build:site && wrangler dev",
+    "deploy": "npm run build:site && wrangler deploy"
   },
   "engines": {
     "node": ">=18"
   },
   "dependencies": {
     "leaflet": "1.9.4"
+  },
+  "devDependencies": {
+    "wrangler": "^4.125.0"
   }
 }

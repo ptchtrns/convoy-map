@@ -2,21 +2,21 @@
 import { createServer } from 'node:http';
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
-import { dirname, extname, join, normalize, sep } from 'node:path';
+import { dirname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import {
+  MAP_DATA_REF as PINNED_MAP_DATA_REF, MAX_BODY, ROUTE_PATH, mapDataPath, mimeFor, summary, toPreset, toRoute,
+  upstreamBase, validateRoute,
+} from './lib/routes.mjs';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || '127.0.0.1';
 
-// Map data (tiles + metadata) from https://github.com/nulijiazaizhong/ETS2-map-toolkit (MIT),
-// pinned to a commit so cached tiles stay consistent. Override with MAP_DATA_REF=main.
-const MAP_DATA_REF = process.env.MAP_DATA_REF || '25fd399657dc8058d613ce55775f29530ea2f6f0';
-const MAP_VERSION = '1.62';
-const UPSTREAM = `https://raw.githubusercontent.com/nulijiazaizhong/ETS2-map-toolkit/${MAP_DATA_REF}/data/maps/${MAP_VERSION}/ETS2`;
-const SOURCES = new Set(['TMP', 'Europe', 'TMP_Promods', 'Europe_Promods']);
-const META_FILES = new Set(['TileMapInfo.json', 'Cities.json', 'Background.json', 'Background.png']);
+// Override the pinned map data commit with MAP_DATA_REF=main.
+const MAP_DATA_REF = process.env.MAP_DATA_REF || PINNED_MAP_DATA_REF;
+const UPSTREAM = upstreamBase(MAP_DATA_REF);
 
 const CACHE_DIR = join(ROOT, 'cache', MAP_DATA_REF);
 const ROUTES_FILE = join(ROOT, 'data', 'routes.json');
@@ -26,18 +26,6 @@ const STATIC_MOUNTS = [
   ['/roadgraph/', join(ROOT, 'roadgraph')], // built locally by `npm run build:roads`
   ['/', join(ROOT, 'public')],
 ];
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.png': 'image/png',
-  '.svg': 'image/svg+xml',
-};
-const MAX_BODY = 16 * 1024 * 1024;
-const MAX_POINTS = 5000;
-const MAX_LEG_POINTS = 500000; // road geometry across all legs of one route
-const MAX_REST_STOPS = 100;
 
 // ---------- upstream cache ----------
 
@@ -95,59 +83,12 @@ function mutateRoutes(fn) {
   return run;
 }
 
-const isPoint = (p) => Array.isArray(p) && p.length === 2 && p.every((n) => Number.isFinite(n) && Math.abs(n) < 1e6);
-
-function validateRoute(body) {
-  if (!body || typeof body !== 'object') return 'body must be an object';
-  if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 100) return 'name must be 1-100 chars';
-  if (typeof body.color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(body.color)) return 'color must be #rrggbb';
-  if (!Array.isArray(body.points) || body.points.length > MAX_POINTS) return `points must be an array of at most ${MAX_POINTS}`;
-  if (!body.points.every(isPoint)) return 'each point must be [x, y] game coordinates';
-  if (body.followRoads !== undefined && typeof body.followRoads !== 'boolean') return 'followRoads must be a boolean';
-  if (body.legs !== undefined) {
-    // legs[i]: road geometry between points[i] and points[i + 1], or null when drawn straight
-    if (!Array.isArray(body.legs) || body.legs.length !== Math.max(0, body.points.length - 1)) {
-      return 'legs must have one entry per pair of consecutive points';
-    }
-    let total = 0;
-    for (const leg of body.legs) {
-      if (leg === null) continue;
-      if (!Array.isArray(leg) || !leg.every(isPoint)) return 'each leg must be null or an array of [x, y] points';
-      total += leg.length;
-    }
-    if (total > MAX_LEG_POINTS) return `legs may hold at most ${MAX_LEG_POINTS} points`;
-  }
-  if (body.restStops !== undefined) {
-    if (!Array.isArray(body.restStops) || body.restStops.length > MAX_REST_STOPS) {
-      return `restStops must be an array of at most ${MAX_REST_STOPS}`;
-    }
-    const valid = (s) => s && typeof s.name === 'string' && s.name.trim() && s.name.length <= 100 && isPoint(s.point);
-    if (!body.restStops.every(valid)) return 'each rest stop must be { name: 1-100 chars, point: [x, y] }';
-  }
-  return null;
-}
-
-function toRoute(id, body) {
-  const route = { id, name: body.name.trim(), color: body.color, points: body.points, updatedAt: Date.now() };
-  if (body.followRoads) route.followRoads = true;
-  if (body.followRoads && body.legs) route.legs = body.legs;
-  if (body.restStops?.length) route.restStops = body.restStops.map((s) => ({ name: s.name.trim(), point: s.point }));
-  return route;
-}
-
-// Route list without leg geometry; clients fetch a single route for that.
-const summary = ({ legs, ...rest }) => rest;
-
 // Read-only event routes shipped in presets/<id>.json. Loaded once; an invalid file stops startup.
 async function loadPresets() {
   const presets = new Map();
   for (const file of (await readdir(PRESETS_DIR)).filter((f) => f.endsWith('.json')).sort()) {
     const id = file.slice(0, -'.json'.length);
-    if (!/^[a-z0-9-]{1,64}$/.test(id)) throw new Error(`preset file name must be [a-z0-9-]: ${file}`);
-    const body = JSON.parse(await readFile(join(PRESETS_DIR, file), 'utf8'));
-    const error = validateRoute(body);
-    if (error) throw new Error(`invalid preset ${file}: ${error}`);
-    presets.set(id, { ...body, id, preset: true, updatedAt: 0 });
+    presets.set(id, toPreset(id, JSON.parse(await readFile(join(PRESETS_DIR, file), 'utf8'))));
   }
   return presets;
 }
@@ -182,6 +123,8 @@ function readBody(req) {
   });
 }
 
+// Single-user local server: every saved route is listed and editable. The Cloudflare Worker
+// (worker/index.mjs) scopes routes to the browser that created them instead.
 async function handleApi(req, res, path) {
   if (path === '/api/routes' && req.method === 'GET') {
     return send(res, 200, [...PRESETS.values(), ...Object.values(await loadRoutes())].map(summary));
@@ -194,7 +137,7 @@ async function handleApi(req, res, path) {
     await mutateRoutes((routes) => { routes[route.id] = route; });
     return send(res, 201, route);
   }
-  const m = path.match(/^\/api\/routes\/([a-z0-9-]{1,64})$/);
+  const m = path.match(ROUTE_PATH);
   if (m) {
     const id = m[1];
     if (PRESETS.has(id)) {
@@ -230,16 +173,12 @@ async function handleApi(req, res, path) {
 }
 
 async function handleMapData(res, path) {
-  let rel = null;
-  let m = path.match(/^\/tiles\/(\w+)\/(\d{1,2})\/(\d{1,4})\/(\d{1,4})\.png$/);
-  if (m && SOURCES.has(m[1])) rel = `${m[1]}/${m[2]}/${m[3]}/${m[4]}.png`;
-  m = path.match(/^\/meta\/(\w+)\/([\w.]+)$/);
-  if (m && SOURCES.has(m[1]) && META_FILES.has(m[2])) rel = `metadata/${m[1]}/${m[2]}`;
+  const rel = mapDataPath(path);
   if (!rel) return send(res, 404, { error: 'not found' });
 
   const buf = await cachedUpstream(rel);
   if (!buf) return send(res, 404, { error: 'not found upstream' });
-  send(res, 200, buf, MIME[extname(rel)], { 'Cache-Control': 'public, max-age=604800, immutable' });
+  send(res, 200, buf, mimeFor(rel), { 'Cache-Control': 'public, max-age=604800, immutable' });
 }
 
 function serveStatic(res, path) {
@@ -250,7 +189,7 @@ function serveStatic(res, path) {
     if (!file.startsWith(dir + sep)) return send(res, 403, { error: 'forbidden' });
     const stream = createReadStream(file);
     stream.on('open', () => {
-      res.writeHead(200, { 'Content-Type': MIME[extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+      res.writeHead(200, { 'Content-Type': mimeFor(file), 'Cache-Control': 'no-cache' });
       stream.pipe(res);
     });
     stream.on('error', () => send(res, 404, { error: 'not found' }));

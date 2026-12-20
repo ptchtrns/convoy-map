@@ -16,8 +16,20 @@ const MAP_SCALE = 19;
 const $ = (id) => document.getElementById(id);
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-async function fetchJson(url, options) {
-  const res = await fetch(url, options);
+// Random per-browser secret proving which saved routes this browser may change (see worker/index.mjs).
+function ownerToken() {
+  let token = localStorage.getItem('owner-token');
+  if (!/^[0-9a-f]{64}$/.test(token ?? '')) {
+    token = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    localStorage.setItem('owner-token', token);
+  }
+  return token;
+}
+
+async function fetchJson(url, options = {}) {
+  const headers = { ...options.headers };
+  if (url.startsWith('/api/')) headers.Authorization = `Bearer ${ownerToken()}`;
+  const res = await fetch(url, { ...options, headers });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error || `${res.status} ${res.statusText}`);
@@ -385,28 +397,34 @@ function renderRoute() {
     $('route-info').textContent = `${active.points.length} waypoints${stops} · ≈${Math.round(km)} km ${kind} (in-game scale)`
       + legStatus()
       + (active.preset ? ' · event preset: Save makes your own copy' : '')
+      + (active.id && !active.preset && !isMine(active) ? ' · shared route: Save makes your own copy' : '')
       + (dirty ? ' · unsaved changes' : '');
     $('route-save').disabled = !dirty || saving;
-    $('route-delete').disabled = !active.id || active.preset;
+    $('route-delete').disabled = !isMine(active);
     $('route-roads').checked = !!active.followRoads;
   }
 }
 
-function syncRouteForm() {
-  $('route-name').value = active.name;
-  $('route-color').value = active.color;
-  const select = $('route-select');
+function routeOptionGroups() {
   const group = (label, list) => {
     const el = document.createElement('optgroup');
     el.label = label;
     el.append(...list.sort((a, b) => a.name.localeCompare(b.name)).map((r) => new Option(r.name, r.id)));
     return el;
   };
-  const options = [
+  return [
     group('Event presets', routes.filter((r) => r.preset)),
     group('My routes', routes.filter((r) => !r.preset)),
   ];
+}
+
+function syncRouteForm() {
+  $('route-name').value = active.name;
+  $('route-color').value = active.color;
+  const select = $('route-select');
+  const options = routeOptionGroups();
   if (!active.id) options.unshift(new Option('— new route —', ''));
+  else if (!routes.some((r) => r.id === active.id)) options.unshift(new Option(`${active.name} (shared)`, active.id));
   select.replaceChildren(...options);
   select.value = active.id || '';
   refreshLegs();
@@ -416,8 +434,11 @@ function confirmDiscard() {
   return !dirty || confirm('Discard unsaved changes to this route?');
 }
 
+let loadedName = ''; // name of the route as loaded, so an unrenamed copy gets "(copy)"
+
 function loadRoute(route, fit) {
   active = structuredClone(route);
+  loadedName = route.name;
   dirty = false;
   seedLegCache(active);
   if (!OVERLAY) syncRouteForm(); else refreshLegs();
@@ -427,6 +448,8 @@ function loadRoute(route, fit) {
 }
 
 const routeSummary = ({ legs, ...summary }) => summary;
+// Routes listed by the server without being presets are this browser's own and can be changed in place.
+const isMine = (route) => !!route.id && !route.preset && routes.some((r) => r.id === route.id);
 
 async function saveRoute() {
   if (saving) return;
@@ -442,14 +465,14 @@ async function saveRoute() {
 
 async function saveActiveRoute() {
   let name = active.name.trim() || 'Untitled route';
-  const preset = active.preset && routes.find((r) => r.id === active.id);
-  if (preset && name === preset.name) name = `${name} (copy)`;
+  const mine = isMine(active);
+  if (!mine && active.id && name === loadedName) name = `${name} (copy)`;
   const body = { name, color: active.color, points: active.points, followRoads: !!active.followRoads };
   if (active.followRoads) body.legs = active.legs;
   if (active.restStops?.length) body.restStops = active.restStops;
   const init = { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
-  // Presets are read-only on the server, so saving one creates a new route.
-  const saved = active.id && !active.preset
+  // Presets and routes shared by other browsers are read-only, so saving one creates a new route.
+  const saved = mine
     ? await fetchJson(`/api/routes/${active.id}`, { method: 'PUT', ...init })
     : await fetchJson('/api/routes', { method: 'POST', ...init });
   routes = routes.filter((r) => r.id !== saved.id).concat(routeSummary(saved));
@@ -457,7 +480,7 @@ async function saveActiveRoute() {
 }
 
 async function deleteRoute() {
-  if (!active.id || active.preset || !confirm(`Delete route "${active.name}"? This cannot be undone.`)) return;
+  if (!isMine(active) || !confirm(`Delete route "${active.name}"? This cannot be undone.`)) return;
   await fetchJson(`/api/routes/${active.id}`, { method: 'DELETE' });
   routes = routes.filter((r) => r.id !== active.id);
   loadRoute(blankRoute(), false);
@@ -598,6 +621,11 @@ function overlayUrl() {
 // ---------- wiring ----------
 
 function wireUi() {
+  $('menu-toggle').addEventListener('click', () => {
+    const open = document.body.classList.toggle('menu-open');
+    $('menu-toggle').setAttribute('aria-expanded', String(open));
+  });
+
   $('tiles').value = source;
   $('tiles').addEventListener('change', async (e) => {
     try {
@@ -678,15 +706,85 @@ function wireUi() {
   window.addEventListener('beforeunload', (e) => { if (dirty) e.preventDefault(); });
 }
 
-async function pollOverlayRoute(id) {
+async function pollOverlayRoute(id, fit = false) {
   try {
     const route = await fetchJson(`/api/routes/${id}`);
-    if (route.updatedAt !== active.updatedAt) loadRoute(route, false);
+    if (route.updatedAt !== active.updatedAt) loadRoute(route, fit);
+    fit = false;
   } catch { /* keep showing the last version */ }
-  setTimeout(() => pollOverlayRoute(id), ROUTE_POLL_MS);
+  setTimeout(() => pollOverlayRoute(id, fit), ROUTE_POLL_MS);
+}
+
+// ---------- start dialog ----------
+
+// Shown on a bare visit: pick route, map data and player, then open the map or a stream overlay.
+function startDialogUrl() {
+  const u = new URL('/', location.origin);
+  u.searchParams.set('overlay', '1');
+  u.searchParams.set('tiles', $('start-tiles').value);
+  if ($('start-route').value) u.searchParams.set('route', $('start-route').value);
+  const player = $('start-tmp').value.trim();
+  if (player) {
+    u.searchParams.set('tmp', player);
+    u.searchParams.set('follow', '1');
+    u.searchParams.set('zoom', '7');
+  }
+  u.searchParams.set('bg', $('start-bg').value);
+  u.searchParams.set('shape', $('start-shape').value);
+  u.searchParams.set('labels', '1');
+  return u.toString();
+}
+
+// Apply the dialog's choices to the map through the same controls the side menu uses.
+function openMapFromDialog() {
+  const change = (id, value) => {
+    $(id).value = value;
+    $(id).dispatchEvent(new Event('change'));
+  };
+  if ($('start-tiles').value !== source) change('tiles', $('start-tiles').value);
+  if ($('start-route').value !== (active.id || '')) change('route-select', $('start-route').value);
+  const player = $('start-tmp').value.trim();
+  if (player && player !== trackQuery) {
+    $('tmp-query').value = player;
+    map.setZoom(7); // follow keeps the player centred at city level
+    startTracking(player);
+  }
+}
+
+function showStartDialog() {
+  const dialog = $('start');
+  const refresh = () => { $('start-url').value = startDialogUrl(); };
+  $('start-tiles').replaceChildren(...[...$('tiles').options].map((o) => new Option(o.text, o.value)));
+  $('start-tiles').value = source;
+  $('start-tmp').value = localStorage.getItem('tmpQuery') || '';
+  for (const id of ['start-route', 'start-tiles', 'start-tmp', 'start-bg', 'start-shape']) {
+    $(id).addEventListener('input', refresh);
+  }
+  $('start-map').addEventListener('click', () => {
+    dialog.close();
+    openMapFromDialog();
+  });
+  $('start-overlay').addEventListener('submit', (e) => {
+    e.preventDefault();
+    location.href = startDialogUrl();
+  });
+  $('start-copy').addEventListener('click', async () => {
+    refresh();
+    $('start-url').select();
+    try { await navigator.clipboard.writeText($('start-url').value); } catch { /* text stays selected */ }
+  });
+  refresh();
+  dialog.showModal();
+  // called again once the route list has loaded
+  return () => {
+    $('start-route').replaceChildren(...routeOptionGroups());
+    $('start-route').value = active.id || '';
+    refresh();
+  };
 }
 
 async function init() {
+  const refreshStartDialog = !OVERLAY && !location.search ? showStartDialog() : null;
   if (OVERLAY) {
     document.body.classList.add('overlay', `bg-${params.get('bg') === 'dark' ? 'dark' : 'transparent'}`);
     if (params.get('shape') === 'circle') document.body.classList.add('shape-circle');
@@ -711,7 +809,8 @@ async function init() {
 
   const routeId = params.get('route');
   if (OVERLAY) {
-    if (routeId) pollOverlayRoute(routeId);
+    // without a position or player to follow, show the whole route
+    if (routeId) pollOverlayRoute(routeId, !params.has('x') && !params.get('tmp'));
     if (params.get('tmp')) startTracking(params.get('tmp'));
     return;
   }
@@ -725,9 +824,13 @@ async function init() {
   $('route-roads').disabled = !roadsAvailable;
   setRoadStatus(roadsAvailable ? '' : 'Road data not built yet — see README "Follow roads". Routes are drawn straight.');
   active.followRoads = roadsAvailable;
-  const initial = routes.some((r) => r.id === routeId) ? await fetchJson(`/api/routes/${routeId}`) : null;
+  // a route shared by link may belong to another browser, so it is not necessarily in the list
+  // Without one, open the event route.
+  const initialId = routeId || routes.find((r) => r.preset)?.id;
+  const initial = initialId ? await fetchJson(`/api/routes/${encodeURIComponent(initialId)}`).catch(() => null) : null;
   if (initial) loadRoute(initial, !params.has('x'));
   else syncRouteForm();
+  refreshStartDialog?.();
 }
 
 init().catch((err) => {
