@@ -322,12 +322,21 @@ function markDirty() {
   refreshLegs();
 }
 
-function waypointIcon(i, color, label) {
+// 'start' / 'finish' for the first and last waypoint of a route with at least two points.
+function endpointKind(i) {
+  if (active.points.length < 2) return null;
+  return i === 0 ? 'start' : i === active.points.length - 1 ? 'finish' : null;
+}
+
+function waypointIcon(i, color) {
+  const kind = endpointKind(i);
+  const label = endpointLabel(i);
   const text = label ? `<span>${escapeHtml(label)}</span>` : '';
+  const size = kind ? 26 : 20;
   return L.divIcon({
     className: '',
-    html: `<div class="waypoint" style="--c:${color}">${i + 1}${text}</div>`,
-    iconSize: [20, 20],
+    html: `<div class="waypoint ${kind ?? ''}" style="--c:${color}">${kind ? '' : i + 1}${text}</div>`,
+    iconSize: [size, size],
   });
 }
 
@@ -343,10 +352,9 @@ function nearestCity(pt) {
 
 // "Start: Algeciras" / "Finish: Honningsvåg" next to the first and last waypoint.
 function endpointLabel(i) {
-  if (!showLabels || active.points.length < 2) return null;
-  const kind = i === 0 ? 'Start' : i === active.points.length - 1 ? 'Finish' : null;
-  const city = kind && nearestCity(active.points[i]);
-  return city ? `${kind}: ${city}` : null;
+  const kind = endpointKind(i);
+  const city = showLabels && kind && nearestCity(active.points[i]);
+  return city ? `${kind === 'start' ? 'Start' : 'Finish'}: ${city}` : null;
 }
 
 // Insert a waypoint into the leg whose drawn line is closest to the click.
@@ -382,7 +390,7 @@ function renderRoute() {
     const isEnd = i === 0 || i === active.points.length - 1;
     if (!editing && !isEnd) return;
     const marker = L.marker(toLatLng(pt), {
-      icon: waypointIcon(i, active.color, endpointLabel(i)), draggable: editing, interactive: editing, keyboard: false,
+      icon: waypointIcon(i, active.color), draggable: editing, interactive: editing, keyboard: false,
     }).addTo(routeLayer);
     if (!editing) return;
     marker.on('drag', (e) => {
