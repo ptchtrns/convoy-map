@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ETS2 Navigator</title>
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div id="map"></div>
+
+  <aside id="panel">
+    <h1>ETS2 Navigator</h1>
+
+    <section>
+      <h2>Map</h2>
+      <label>Map data
+        <select id="tiles">
+          <option value="TMP">TruckersMP</option>
+          <option value="Europe">Base game (all DLC)</option>
+          <option value="TMP_Promods">TruckersMP + ProMods</option>
+          <option value="Europe_Promods">ProMods</option>
+        </select>
+      </label>
+      <div class="row" id="zoom-presets">
+        <button data-zoom="1">Europe</button>
+        <button data-zoom="3">Country</button>
+        <button data-zoom="5">Region</button>
+        <button data-zoom="7">City</button>
+        <button data-zoom="9">Street</button>
+      </div>
+      <div class="hint">Zoom <span id="zoom-level"></span> · scroll or +/− for fine steps</div>
+      <label class="check"><input type="checkbox" id="labels" checked> City labels</label>
+      <label>Find city
+        <input id="city-search" list="city-list" placeholder="Type a city, press Enter">
+        <datalist id="city-list"></datalist>
+      </label>
+    </section>
+
+    <section>
+      <h2>Routes</h2>
+      <div class="row">
+        <select id="route-select"></select>
+        <button id="route-new" title="Start a new route">New</button>
+      </div>
+      <div class="row">
+        <input id="route-name" maxlength="100" placeholder="Route name">
+        <input id="route-color" type="color" value="#ffb000" title="Route colour">
+      </div>
+      <label class="check"><input type="checkbox" id="route-roads"> Follow roads</label>
+      <div class="hint" id="road-status"></div>
+      <div class="row">
+        <button id="route-edit" class="toggle">Edit waypoints</button>
+        <button id="route-add-city" title="Append the searched city as a waypoint">+ City</button>
+        <button id="route-undo" title="Remove last waypoint">Undo</button>
+      </div>
+      <div class="row">
+        <button id="route-save" class="primary">Save</button>
+        <button id="route-delete" class="danger">Delete</button>
+      </div>
+      <div class="hint" id="route-info"></div>
+      <div class="hint">Edit mode: click map to add · drag to move · click line to insert · right-click waypoint to remove</div>
+    </section>
+
+    <section>
+      <h2>TruckersMP live location</h2>
+      <div class="row">
+        <input id="tmp-query" placeholder="TruckersMP ID or exact name">
+        <button id="tmp-track" class="toggle">Track</button>
+      </div>
+      <label class="check"><input type="checkbox" id="tmp-follow" checked> Keep player centred</label>
+      <div class="hint" id="tmp-status">Not tracking</div>
+    </section>
+
+    <section>
+      <h2>Stream overlay</h2>
+      <div class="row">
+        <label>Background
+          <select id="ov-bg">
+            <option value="transparent">Transparent</option>
+            <option value="dark">Dark with countries</option>
+          </select>
+        </label>
+        <label>Shape
+          <select id="ov-shape">
+            <option value="rect">Rectangle</option>
+            <option value="circle">Circle</option>
+          </select>
+        </label>
+      </div>
+      <button id="ov-copy" class="primary">Copy overlay URL</button>
+      <input id="ov-url" readonly>
+      <div class="hint">Uses the current zoom, view, route and tracked player. Paste into an OBS Browser Source.</div>
+    </section>
+  </aside>
+
+  <script src="/vendor/leaflet/leaflet.js"></script>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

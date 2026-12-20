@@ -1,0 +1,18 @@
+{
+  "name": "ets2-navigator",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Interactive ETS2 map with saved custom routes, stream overlay mode and TruckersMP live location",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "build:roads": "node --max-old-space-size=8192 tools/build-road-graph.mjs",
+    "bake:preset": "node tools/bake-preset.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "leaflet": "1.9.4"
+  }
+}
