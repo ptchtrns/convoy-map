@@ -23,6 +23,7 @@ const ROUTES_FILE = join(ROOT, 'data', 'routes.json');
 const PRESETS_DIR = join(ROOT, 'presets');
 const STATIC_MOUNTS = [
   ['/vendor/leaflet/', join(ROOT, 'node_modules', 'leaflet', 'dist')],
+  ['/vendor/flags/', join(ROOT, 'node_modules', 'flag-icons', 'flags', '4x3')],
   ['/roadgraph/', join(ROOT, 'roadgraph')], // built locally by `npm run build:roads`
   ['/', join(ROOT, 'public')],
 ];

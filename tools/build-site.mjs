@@ -1,5 +1,5 @@
 // Assembles dist/, the static files served by the Cloudflare Worker (see wrangler.jsonc):
-// public/, Leaflet, the road graph (if built) and validated event presets with an index for /api/routes.
+// public/, Leaflet, country flags, the road graph (if built) and validated event presets with an index for /api/routes.
 // Usage: npm run build:site
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -11,6 +11,7 @@ const dist = join(root, 'dist');
 rmSync(dist, { recursive: true, force: true });
 cpSync(join(root, 'public'), dist, { recursive: true });
 cpSync(join(root, 'node_modules', 'leaflet', 'dist'), join(dist, 'vendor', 'leaflet'), { recursive: true });
+cpSync(join(root, 'node_modules', 'flag-icons', 'flags', '4x3'), join(dist, 'vendor', 'flags'), { recursive: true });
 
 const graph = join(root, 'roadgraph', 'europe.bin');
 if (existsSync(graph)) cpSync(graph, join(dist, 'roadgraph', 'europe.bin'));

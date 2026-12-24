@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ETS2 Navigator</title>
+  <title>CONVOY INTO 2027</title>
   <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="/app.css">
 </head>
@@ -13,7 +13,16 @@
   <button id="menu-toggle" aria-controls="panel" aria-expanded="false">☰ Menu</button>
 
   <aside id="panel">
-    <h1>ETS2 Navigator</h1>
+    <h1 class="event-title"></h1>
+    <div class="row">
+      <button id="event-open">About the event</button>
+      <a class="stream-link button" target="_blank" rel="noreferrer" hidden>Watch the stream</a>
+    </div>
+
+    <section class="crew-block" hidden>
+      <h2>Convoy crew</h2>
+      <div class="crew"></div>
+    </section>
 
     <section>
       <h2>Map</h2>
@@ -91,25 +100,68 @@
           </select>
         </label>
       </div>
-      <button id="ov-copy" class="primary">Copy overlay URL</button>
+      <label class="check"><input type="checkbox" id="ov-cycle" checked> Animated zoom (every 15 s)</label>
+      <div class="row">
+        <button id="ov-copy" class="primary">Copy overlay URL</button>
+        <button id="ov-status">Copy status bar URL</button>
+      </div>
       <input id="ov-url" readonly>
       <div class="hint">Uses the current zoom, view, route and tracked player. Paste into an OBS Browser Source.</div>
     </section>
   </aside>
 
   <dialog id="start" aria-labelledby="start-title">
-    <h1 id="start-title">ETS2 Navigator</h1>
-    <label>Route <select id="start-route"></select></label>
-    <label>Map data <select id="start-tiles"></select></label>
-    <label>TruckersMP ID or exact name <span class="hint">(optional)</span>
+    <h1 id="start-title" class="event-title visually-hidden"></h1>
+    <img id="event-poster" src="/poster.webp" width="1440" height="810"
+      alt="Convoy into 2027: Simulation 1, December 26, 2026. Algeciras to Honningsvåg via Ajaccio, Graz, Berlin, St. Petersburg and Rovaniemi.">
+    <p id="event-intro"></p>
+    <div class="row actions">
+      <a class="stream-link button primary" target="_blank" rel="noreferrer" hidden>Watch the stream</a>
+      <button type="button" id="event-map">Open the live map</button>
+    </div>
+
+    <div id="event-progress" hidden>
+      <div id="event-percent"></div>
+      <div class="progress"><div id="event-fill"></div></div>
+      <div id="event-flags"></div>
+    </div>
+
+    <h2>Info</h2>
+    <dl id="event-info"></dl>
+    <details>
+      <summary>Planned stops</summary>
+      <ol id="event-stops"></ol>
+    </details>
+    <details>
+      <summary>Rules</summary>
+      <ol id="event-rules"></ol>
+    </details>
+    <details>
+      <summary>DLCs for the full route</summary>
+      <dl id="event-dlcs"></dl>
+      <p id="event-dlc-note"></p>
+    </details>
+
+    <div class="crew-block" hidden>
+      <h2>Convoy crew</h2>
+      <div class="crew"></div>
+    </div>
+
+    <h2>Live map</h2>
+    <div class="row">
+      <label>Route <select id="start-route"></select></label>
+      <label>Map data <select id="start-tiles"></select></label>
+    </div>
+    <label>Driving with us? Your TruckersMP ID or exact name <span class="hint">(optional)</span>
       <input id="start-tmp" placeholder="e.g. 1234567" autocomplete="off">
     </label>
-    <div class="hint">Shows that player live on the map; the overlay stays centred on them.</div>
-    <button id="start-map" class="primary big">Open the map</button>
+    <div class="hint">Shows you live on the map; overlays stay centred on you.</div>
+    <button id="start-map" class="primary big">Open the live map</button>
 
+    <details>
+    <summary>Stream overlays</summary>
     <form id="start-overlay">
-      <h2>Stream overlay</h2>
-      <div class="hint">Without a player the overlay shows the whole route.</div>
+      <div class="hint">Without a player the overlay follows the convoy, or shows the whole route until it is on the way.</div>
       <div class="row">
         <label>Background
           <select id="start-bg">
@@ -124,13 +176,16 @@
           </select>
         </label>
       </div>
+      <label class="check"><input type="checkbox" id="start-cycle" checked> Animated zoom (every 15 s)</label>
       <div class="row">
-        <button type="submit" class="primary">Open overlay</button>
-        <button type="button" id="start-copy">Copy URL</button>
+        <button type="submit" class="primary">Open map overlay</button>
+        <button type="button" id="start-copy">Copy map URL</button>
+        <button type="button" id="start-status">Copy status bar URL</button>
       </div>
       <input id="start-url" readonly aria-label="Overlay URL">
       <div class="hint">Paste the URL into an OBS Browser Source.</div>
     </form>
+    </details>
   </dialog>
 
   <script src="/vendor/leaflet/leaflet.js"></script>

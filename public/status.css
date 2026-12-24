@@ -1,0 +1,44 @@
+/* Status bar overlay: a strip across the top of an OBS Browser Source, transparent below it. */
+* { box-sizing: border-box; }
+body {
+  margin: 0; overflow: hidden; background: transparent; color: #fff;
+  font: 600 17px/1.25 system-ui, sans-serif; font-variant-numeric: tabular-nums;
+}
+#bar { padding: 8px 22px 9px; background: linear-gradient(100deg, rgba(10, 16, 46, .92), rgba(12, 62, 52, .92) 45%, rgba(20, 18, 66, .92)); border-bottom: 3px solid #ffb000; }
+#bar[hidden] { display: none; }
+.top { display: flex; align-items: center; gap: 22px; }
+#percent { font-size: 34px; font-weight: 800; min-width: 112px; }
+.track { flex: 1; min-width: 0; padding-right: 14px; }
+
+#flags { position: relative; height: 24px; }
+.flag { display: inline-block; width: 24px; height: 18px; border-radius: 3px; object-fit: cover; vertical-align: -3px; }
+#flags .flag { position: absolute; top: 1px; transform: translateX(-50%); opacity: .55; transition: opacity 1s; }
+#flags .flag.passed { opacity: 1; }
+#flags .flag.next { opacity: 1; box-shadow: 0 0 0 2px #ffb000; }
+
+.line { position: relative; height: 12px; border-radius: 6px; background: rgba(255, 255, 255, .2); }
+#fill { height: 100%; width: 0; border-radius: 6px; background: #4ade80; transition: width 2s linear; }
+#ticks i { position: absolute; top: 0; width: 2px; height: 100%; margin-left: -1px; background: rgba(255, 255, 255, .5); }
+#ticks i.stop {
+  top: -2px; width: 16px; height: 16px; margin-left: -8px; border-radius: 4px; background: #1f5fbf; border: 2px solid #fff;
+  font: 800 10px/12px system-ui, sans-serif; text-align: center;
+}
+#truck {
+  position: absolute; top: 50%; left: 0; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%;
+  background: #fff; border: 5px solid #4ade80; box-shadow: 0 0 6px #000; transition: left 2s linear;
+}
+
+.info { display: flex; justify-content: space-between; gap: 26px; margin-top: 9px; }
+.item { min-width: 0; white-space: nowrap; }
+.item > span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.item small { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: #a9b6c6; }
+.item.stop { flex: 0 1 420px; }
+.mini { height: 4px; margin-top: 3px; border-radius: 2px; background: rgba(255, 255, 255, .2); overflow: hidden; }
+#stop-fill { height: 100%; width: 0; background: #ffb000; transition: width 2s linear; }
+[hidden] { display: none !important; }
+
+@media (max-width: 1100px) {
+  body { font-size: 14px; }
+  .info { gap: 14px; }
+  #percent { font-size: 26px; min-width: 86px; }
+}

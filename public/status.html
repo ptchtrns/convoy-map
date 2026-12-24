@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Convoy status bar</title>
+  <link rel="stylesheet" href="/status.css">
+</head>
+<body>
+  <main id="bar" hidden>
+    <div class="top">
+      <div id="percent"></div>
+      <div class="track">
+        <div id="flags"></div>
+        <div class="line"><div id="fill"></div><div id="ticks"></div><div id="truck"></div></div>
+      </div>
+    </div>
+    <div class="info">
+      <div class="item"><small>Now in</small><span id="now"></span></div>
+      <div class="item stop"><small id="stop-title">Next stop</small><span id="stop"></span>
+        <div class="mini"><div id="stop-fill"></div></div></div>
+      <div class="item"><small>Next border</small><span id="border"></span></div>
+      <div class="item"><small>Driven</small><span id="distance"></span></div>
+      <div class="item" id="clock-item"><small id="clock-title"></small><span id="clock"></span></div>
+    </div>
+  </main>
+  <script type="module" src="/status.js"></script>
+</body>
+</html>

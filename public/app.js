@@ -1,7 +1,12 @@
 /* global L */
+import { EVENT } from './event.js';
+import {
+  RouteProgress, hasStarted, legLines, loadProgress, previewDistance, storeProgress, toKm,
+} from './progress.js';
+import { findPlayer } from './tracker.js';
+
 const params = new URLSearchParams(location.search);
 const OVERLAY = params.get('overlay') === '1';
-const TRACKER = 'https://tracker.ets2map.com/v3';
 const SOURCES = ['TMP', 'Europe', 'TMP_Promods', 'Europe_Promods'];
 const TILE = 512;
 const NATIVE_MAX_ZOOM = 8;
@@ -9,9 +14,15 @@ const MAX_ZOOM = 10;
 const LABEL_MIN_ZOOM = 3;
 const PLAYER_POLL_MS = 3000;
 const ROUTE_POLL_MS = 10000;
+const CREW_POLL_MS = 10000; // each crew member; requests are spread out over this time
 const DEFAULT_COLOR = '#ffb000';
-// ETS2 compresses the world 1:19 outside cities; in-game GPS and job distances use that scale.
-const MAP_SCALE = 19;
+const DRIVEN_COLOR = '#4ade80';
+// Overlay with cycle=1: glide between a regional and a country view so viewers see how far along the convoy is.
+const CYCLE = OVERLAY && params.get('cycle') === '1';
+const CYCLE_MS = 15000;
+const CYCLE_FLY_SECONDS = 3;
+const CYCLE_NEAR_ZOOM = 5;
+const CYCLE_FAR_ZOOM = 3.5;
 
 const $ = (id) => document.getElementById(id);
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -67,6 +78,8 @@ const map = L.map('map', {
   maxBoundsViscosity: 0.8,
   zoomControl: false,
   attributionControl: !OVERLAY,
+  // Lines are only drawn this far outside the view, so zooming out needs a margin or the route looks cut off.
+  ...(CYCLE && { renderer: L.svg({ padding: 1 }) }),
 });
 if (!OVERLAY) {
   L.control.zoom({ position: 'bottomright' }).addTo(map);
@@ -299,22 +312,12 @@ function setRoadStatus(text) {
   if (!OVERLAY) $('road-status').textContent = text;
 }
 
-// Polyline of each leg in game coordinates: road geometry when known, otherwise a straight segment.
-function legLines() {
-  const lines = [];
-  for (let i = 0; i < active.points.length - 1; i++) {
-    const road = active.followRoads ? active.legs?.[i] : null;
-    lines.push(road ? [active.points[i], ...road, active.points[i + 1]] : [active.points[i], active.points[i + 1]]);
-  }
-  return lines;
-}
-
 function routeLengthKm(lines) {
   let m = 0;
   for (const line of lines) {
     for (let i = 1; i < line.length; i++) m += Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]);
   }
-  return m * MAP_SCALE / 1000;
+  return toKm(m);
 }
 
 function markDirty() {
@@ -376,7 +379,7 @@ function insertPoint(latlng, lines) {
 function renderRoute() {
   routeLayer.clearLayers();
   if (!info) return;
-  const lines = legLines();
+  const lines = legLines(active);
   const latlngs = lines.map((line) => line.map(toLatLng));
   if (latlngs.length) {
     L.polyline(latlngs, { color: '#000', weight: 9, opacity: 0.45, interactive: false }).addTo(routeLayer);
@@ -385,6 +388,13 @@ function renderRoute() {
     }).addTo(routeLayer);
     if (editing) line.on('click', (e) => insertPoint(e.latlng, lines));
   }
+  // An edited route no longer matches the recorded progress, so it is hidden until saved.
+  progress = latlngs.length && active.id && !editing && !dirty ? new RouteProgress(active) : null;
+  drivenLine = progress
+    ? L.polyline([], { color: DRIVEN_COLOR, weight: 5, interactive: false }).addTo(routeLayer)
+    : null;
+  if (progress && params.has('preview')) driven = previewDistance(params, progress);
+  renderDriven();
 
   active.points.forEach((pt, i) => {
     const isEnd = i === 0 || i === active.points.length - 1;
@@ -396,7 +406,7 @@ function renderRoute() {
     marker.on('drag', (e) => {
       // live preview: straight lines to the dragged point until it is dropped and re-routed
       active.points[i] = toGame(e.target.getLatLng());
-      const preview = legLines().map((l, leg) => (leg === i - 1 || leg === i ? [l[0], l.at(-1)] : l).map(toLatLng));
+      const preview = legLines(active).map((l, leg) => (leg === i - 1 || leg === i ? [l[0], l.at(-1)] : l).map(toLatLng));
       routeLayer.eachLayer((l) => { if (l instanceof L.Polyline) l.setLatLngs(preview); });
     });
     marker.on('dragend', markDirty);
@@ -419,7 +429,7 @@ function renderRoute() {
 
   if (!OVERLAY) {
     const km = routeLengthKm(lines);
-    const kind = active.followRoads && active.points.length > 1 ? 'by road' : 'straight-line';
+    const kind = active.followRoads && active.points.length > 1 ? 'by road and ferry' : 'straight-line';
     const stops = active.restStops?.length ? ` · ${active.restStops.length} rest stops` : '';
     $('route-info').textContent = `${active.points.length} waypoints${stops} · ≈${Math.round(km)} km ${kind} (in-game scale)`
       + legStatus()
@@ -430,6 +440,28 @@ function renderRoute() {
     $('route-delete').disabled = !isMine(active);
     $('route-roads').checked = !!active.followRoads;
   }
+}
+
+// ---------- driven part of the route ----------
+
+let progress = null; // RouteProgress of the active route
+let driven = null; // distance driven along it, or null while unknown
+let drivenLine = null;
+
+function renderDriven() {
+  if (progress && driven !== null) drivenLine.setLatLngs(progress.pointsUntil(driven).map(toLatLng));
+  if (!OVERLAY && active.id === EVENT.route) renderEventProgress();
+}
+
+// The convoy's crew sets the progress; an overlay made for one player uses that player instead.
+function updateProgress() {
+  if (!progress || params.has('preview') || !hasStarted(active.id)) return;
+  const players = OVERLAY && trackQuery ? [lastPlayer] : [...crew.map((c) => c.player), lastPlayer];
+  const next = progress.driven(players, driven);
+  if (next === null) return;
+  driven = next;
+  storeProgress(active.id, driven);
+  renderDriven();
 }
 
 function routeOptionGroups() {
@@ -467,6 +499,7 @@ function loadRoute(route, fit) {
   active = structuredClone(route);
   loadedName = route.name;
   dirty = false;
+  driven = active.id ? loadProgress(active.id) : null;
   seedLegCache(active);
   if (!OVERLAY) syncRouteForm(); else refreshLegs();
   if (fit && active.points.length) {
@@ -497,6 +530,7 @@ async function saveActiveRoute() {
   const body = { name, color: active.color, points: active.points, followRoads: !!active.followRoads };
   if (active.followRoads) body.legs = active.legs;
   if (active.restStops?.length) body.restStops = active.restStops;
+  if (active.countries?.length) body.countries = active.countries;
   const init = { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
   // Presets and routes shared by other browsers are read-only, so saving one creates a new route.
   const saved = mine
@@ -532,27 +566,21 @@ let trackQuery = null;
 let trackTimer = null;
 let lastPlayer = null;
 let playerMarker = null;
-let follow = OVERLAY ? params.get('follow') !== '0' : true;
+let follow = !OVERLAY || (params.has('follow') ? params.get('follow') !== '0' : !params.has('x'));
+let flying = false; // zoom animation in progress; panning would cancel it
 
 function setTmpStatus(text) {
   if (!OVERLAY) $('tmp-status').textContent = text;
 }
 
-function updatePlayer(p) {
-  lastPlayer = p;
-  const pos = [p.X, p.Y];
-  if (!onMap(pos)) {
-    playerMarker?.remove();
-    playerMarker = null;
-    setTmpStatus(`${p.Name} is outside the map area (loading, ferry or a special area)`);
-    return;
-  }
-  const latlng = toLatLng(pos);
-  if (!playerMarker) {
-    playerMarker = L.marker(latlng, {
+// Creates the marker on first use, then moves it. Returns the marker.
+function placePlayer(marker, p, color) {
+  const latlng = toLatLng([p.X, p.Y]);
+  if (!marker) {
+    marker = L.marker(latlng, {
       icon: L.divIcon({
         className: 'player',
-        html: '<svg class="arrow" viewBox="0 0 24 24"><path d="M12 2 20 21 12 16 4 21Z" fill="#3fb6ff" stroke="#fff" stroke-width="1.5"/></svg><div class="name"></div>',
+        html: `<svg class="arrow" viewBox="0 0 24 24"><path d="M12 2 20 21 12 16 4 21Z" fill="${color}" stroke="#fff" stroke-width="1.5"/></svg><div class="name"></div>`,
         iconSize: [28, 28],
       }),
       interactive: false,
@@ -560,28 +588,34 @@ function updatePlayer(p) {
       zIndexOffset: 1000,
     }).addTo(map);
   }
-  playerMarker.setLatLng(latlng);
-  const el = playerMarker.getElement();
+  marker.setLatLng(latlng);
+  const el = marker.getElement();
   // Tracker heading: travel direction in game coords is (-sin h, -cos h), i.e. an up-pointing arrow rotated by -h.
   el.querySelector('.arrow').style.transform = `rotate(${-p.Heading}rad)`;
   el.querySelector('.name').textContent = p.Name;
-  if (follow) map.panTo(latlng, { animate: true, duration: 1 });
-  setTmpStatus(`${p.Name} (ID ${p.MpId}) · X ${p.X} · Y ${p.Y} · last seen ${new Date(p.Time * 1000).toLocaleTimeString()}`);
+  return marker;
 }
 
-function pickPlayer(list, query) {
-  const q = query.trim();
-  if (/^\d+$/.test(q)) return list.find((p) => String(p.MpId) === q);
-  const exact = list.find((p) => p.Name.toLowerCase() === q.toLowerCase());
-  return exact || (list.length === 1 ? list[0] : undefined);
+function updatePlayer(p) {
+  lastPlayer = p;
+  updateProgress();
+  const pos = [p.X, p.Y];
+  if (!onMap(pos)) {
+    playerMarker?.remove();
+    playerMarker = null;
+    setTmpStatus(`${p.Name} is outside the map area (loading, ferry or a special area)`);
+    return;
+  }
+  playerMarker = placePlayer(playerMarker, p, DRIVEN_COLOR);
+  if (follow && !flying) map.panTo(playerMarker.getLatLng(), { animate: true, duration: 1 });
+  setTmpStatus(`${p.Name} (ID ${p.MpId}) · X ${p.X} · Y ${p.Y} · last seen ${new Date(p.Time * 1000).toLocaleTimeString()}`);
 }
 
 async function pollPlayer() {
   const query = trackQuery;
   try {
-    const data = await fetchJson(`${TRACKER}/playersearch?string=${encodeURIComponent(query)}`);
+    const p = await findPlayer(query);
     if (query !== trackQuery) return;
-    const p = pickPlayer(data.Data || [], query);
     if (p) updatePlayer(p);
     else {
       playerMarker?.remove();
@@ -622,23 +656,101 @@ function stopTracking() {
   }
 }
 
+// ---------- convoy crew ----------
+
+const crew = EVENT.crew.map((member) => ({ ...member, player: null, marker: null }));
+
+function renderCrew() {
+  if (OVERLAY) return;
+  for (const list of document.querySelectorAll('.crew')) {
+    list.replaceChildren(...crew.map((c) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = c.player ? 'online' : '';
+      button.textContent = c.name;
+      button.title = c.player ? 'Show on the map' : 'Not online on TruckersMP right now';
+      button.disabled = !c.player;
+      button.addEventListener('click', () => {
+        $('start').close();
+        $('tmp-query').value = c.tmp;
+        follow = $('tmp-follow').checked = true;
+        map.setZoom(Math.max(map.getZoom(), CYCLE_NEAR_ZOOM));
+        startTracking(c.tmp);
+      });
+      return button;
+    }));
+  }
+}
+
+async function pollCrew(index = 0) {
+  const member = crew[index];
+  try {
+    member.player = await findPlayer(member.tmp);
+    // the tracked player already has a marker
+    const p = member.player;
+    if (p && onMap([p.X, p.Y]) && p.MpId !== lastPlayer?.MpId) {
+      member.marker = placePlayer(member.marker, p, DEFAULT_COLOR);
+    } else {
+      member.marker?.remove();
+      member.marker = null;
+    }
+    renderCrew();
+    updateProgress();
+  } catch { /* tracker unreachable: keep the last position */ }
+  setTimeout(() => pollCrew((index + 1) % crew.length), CREW_POLL_MS / crew.length);
+}
+
+// ---------- animated zoom (cycle=1) ----------
+
+// The followed player, or the convoy's place on the route when nobody is tracked or online.
+function followPoint() {
+  if (!follow) return map.getCenter();
+  if (playerMarker) return playerMarker.getLatLng();
+  return progress && driven !== null ? toLatLng(progress.pointsUntil(driven).at(-1)) : null;
+}
+
+let zoomedIn = false;
+function cycleZoom() {
+  const point = followPoint();
+  if (!point) return; // nothing to centre on yet: keep the whole route in view
+  zoomedIn = !zoomedIn;
+  flying = true;
+  map.flyTo(point, zoomedIn ? CYCLE_NEAR_ZOOM : CYCLE_FAR_ZOOM, { duration: CYCLE_FLY_SECONDS });
+  map.once('moveend', () => { flying = false; });
+}
+
 // ---------- overlay URL ----------
+
+function statusUrl(routeId, player) {
+  const u = new URL('/status.html', location.origin);
+  if (routeId) u.searchParams.set('route', routeId);
+  if (player) u.searchParams.set('tmp', player);
+  return u.toString();
+}
+
+async function copyUrl(input, url) {
+  input.value = url;
+  input.select();
+  try { await navigator.clipboard.writeText(url); } catch { /* text stays selected for manual copy */ }
+}
 
 function overlayUrl() {
   const u = new URL('/', location.origin);
   u.searchParams.set('overlay', '1');
   u.searchParams.set('tiles', source);
-  u.searchParams.set('zoom', String(+map.getZoom().toFixed(2)));
+  u.searchParams.set('zoom', String($('ov-cycle').checked ? CYCLE_NEAR_ZOOM : +map.getZoom().toFixed(2)));
   if (active.id) u.searchParams.set('route', active.id);
   if (trackQuery) {
     u.searchParams.set('tmp', trackQuery);
     u.searchParams.set('follow', follow ? '1' : '0');
   }
-  if (!trackQuery || !follow) {
+  // without a player, an animated overlay follows the convoy instead of a fixed spot
+  if (trackQuery ? !follow : !$('ov-cycle').checked) {
     const [x, y] = toGame(map.getCenter());
     u.searchParams.set('x', x);
     u.searchParams.set('y', y);
   }
+  if ($('ov-cycle').checked) u.searchParams.set('cycle', '1');
   u.searchParams.set('bg', $('ov-bg').value);
   u.searchParams.set('shape', $('ov-shape').value);
   u.searchParams.set('labels', showLabels ? '1' : '0');
@@ -723,29 +835,84 @@ function wireUi() {
     if (follow && trackQuery) { follow = false; $('tmp-follow').checked = false; }
   });
 
-  $('ov-copy').addEventListener('click', async () => {
+  const warnUnsaved = () => {
     if (dirty) alert('This route has unsaved changes. The overlay shows the last saved version — click Save.');
-    const url = overlayUrl();
-    $('ov-url').value = url;
-    $('ov-url').select();
-    try { await navigator.clipboard.writeText(url); } catch { /* text stays selected for manual copy */ }
-  });
+  };
+  $('ov-copy').addEventListener('click', () => { warnUnsaved(); copyUrl($('ov-url'), overlayUrl()); });
+  $('ov-status').addEventListener('click', () => { warnUnsaved(); copyUrl($('ov-url'), statusUrl(active.id, trackQuery)); });
 
   window.addEventListener('beforeunload', (e) => { if (dirty) e.preventDefault(); });
 }
 
-async function pollOverlayRoute(id, fit = false) {
+async function pollOverlayRoute(id, fit = false, first = true) {
   try {
     const route = await fetchJson(`/api/routes/${id}`);
     if (route.updatedAt !== active.updatedAt) loadRoute(route, fit);
     fit = false;
+    if (CYCLE && first && !params.get('tmp')) cycleZoom(); // don't wait 15 s to move to the convoy
+    first = false;
   } catch { /* keep showing the last version */ }
-  setTimeout(() => pollOverlayRoute(id, fit), ROUTE_POLL_MS);
+  setTimeout(() => pollOverlayRoute(id, fit, first), ROUTE_POLL_MS);
 }
 
-// ---------- start dialog ----------
+// ---------- event page ----------
+// Dialog shown on a bare visit: the event, then route, map data and player, then the map or a stream overlay.
 
-// Shown on a bare visit: pick route, map data and player, then open the map or a stream overlay.
+function renderEvent() {
+  document.title = EVENT.title;
+  for (const el of document.querySelectorAll('.event-title')) el.textContent = EVENT.title;
+  $('event-intro').textContent = EVENT.intro;
+  const start = new Date(EVENT.start);
+  const format = (options) => start.toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZoneName: 'short', ...options });
+  const rows = (list) => list.flatMap(([term, text]) => {
+    const dt = document.createElement('dt');
+    const dd = document.createElement('dd');
+    dt.textContent = term;
+    dd.textContent = text;
+    return [dt, dd];
+  });
+  $('event-info').replaceChildren(...rows([
+    ...(EVENT.start ? [['Start', format({ timeZone: 'UTC' })], ['Your time', format()]] : []),
+    ...EVENT.info,
+  ]));
+  $('event-rules').replaceChildren(...EVENT.rules.map((text) => {
+    const li = document.createElement('li');
+    li.textContent = text;
+    return li;
+  }));
+  $('event-dlcs').replaceChildren(...rows(EVENT.dlcs));
+  $('event-dlc-note').textContent = EVENT.dlcNote;
+  for (const link of document.querySelectorAll('.stream-link')) {
+    link.hidden = !EVENT.streamUrl;
+    if (EVENT.streamUrl) link.href = EVENT.streamUrl;
+  }
+  for (const el of document.querySelectorAll('.crew-block')) el.hidden = !crew.length;
+  renderCrew();
+}
+
+function renderEventProgress() {
+  if (!progress) return;
+  const share = (driven ?? 0) / progress.total * 100;
+  $('event-progress').hidden = false;
+  $('event-fill').style.width = `${share}%`;
+  $('event-percent').textContent = driven === null
+    ? `${Math.round(toKm(progress.total)).toLocaleString('en')} km ahead`
+    : `${Math.floor(share)}% · ${Math.round(toKm(driven)).toLocaleString('en')} of ${Math.round(toKm(progress.total)).toLocaleString('en')} km driven`;
+  $('event-flags').replaceChildren(...progress.countries.map((c) => {
+    const img = new Image();
+    img.src = `/vendor/flags/${c.code}.svg`;
+    img.alt = img.title = new Intl.DisplayNames(['en'], { type: 'region' }).of(c.code.toUpperCase());
+    img.className = c.at <= (driven ?? 0) ? 'passed' : '';
+    return img;
+  }));
+  $('event-stops').replaceChildren(...progress.stops.map((s) => {
+    const li = document.createElement('li');
+    li.textContent = `${s.name} · ${Math.round(toKm(s.at)).toLocaleString('en')} km`;
+    li.className = s.at <= (driven ?? 0) ? 'passed' : '';
+    return li;
+  }));
+}
+
 function startDialogUrl() {
   const u = new URL('/', location.origin);
   u.searchParams.set('overlay', '1');
@@ -755,8 +922,9 @@ function startDialogUrl() {
   if (player) {
     u.searchParams.set('tmp', player);
     u.searchParams.set('follow', '1');
-    u.searchParams.set('zoom', '7');
+    u.searchParams.set('zoom', $('start-cycle').checked ? String(CYCLE_NEAR_ZOOM) : '7');
   }
+  if ($('start-cycle').checked) u.searchParams.set('cycle', '1');
   u.searchParams.set('bg', $('start-bg').value);
   u.searchParams.set('shape', $('start-shape').value);
   u.searchParams.set('labels', '1');
@@ -779,30 +947,32 @@ function openMapFromDialog() {
   }
 }
 
-function showStartDialog() {
+function setUpStartDialog() {
   const dialog = $('start');
   const refresh = () => { $('start-url').value = startDialogUrl(); };
   $('start-tiles').replaceChildren(...[...$('tiles').options].map((o) => new Option(o.text, o.value)));
   $('start-tiles').value = source;
   $('start-tmp').value = localStorage.getItem('tmpQuery') || '';
-  for (const id of ['start-route', 'start-tiles', 'start-tmp', 'start-bg', 'start-shape']) {
+  for (const id of ['start-route', 'start-tiles', 'start-tmp', 'start-bg', 'start-shape', 'start-cycle']) {
     $(id).addEventListener('input', refresh);
   }
-  $('start-map').addEventListener('click', () => {
-    dialog.close();
-    openMapFromDialog();
-  });
+  for (const id of ['start-map', 'event-map']) {
+    $(id).addEventListener('click', () => {
+      dialog.close();
+      openMapFromDialog();
+    });
+  }
   $('start-overlay').addEventListener('submit', (e) => {
     e.preventDefault();
     location.href = startDialogUrl();
   });
-  $('start-copy').addEventListener('click', async () => {
-    refresh();
-    $('start-url').select();
-    try { await navigator.clipboard.writeText($('start-url').value); } catch { /* text stays selected */ }
+  $('start-copy').addEventListener('click', () => copyUrl($('start-url'), startDialogUrl()));
+  $('start-status').addEventListener('click', () => {
+    copyUrl($('start-url'), statusUrl($('start-route').value, $('start-tmp').value.trim()));
   });
+  $('event-open').addEventListener('click', () => dialog.showModal());
   refresh();
-  dialog.showModal();
+  if (!location.search) dialog.showModal();
   // called again once the route list has loaded
   return () => {
     $('start-route').replaceChildren(...routeOptionGroups());
@@ -812,13 +982,14 @@ function showStartDialog() {
 }
 
 async function init() {
-  const refreshStartDialog = !OVERLAY && !location.search ? showStartDialog() : null;
+  const refreshStartDialog = OVERLAY ? null : setUpStartDialog();
   if (OVERLAY) {
     document.body.classList.add('overlay', `bg-${params.get('bg') === 'dark' ? 'dark' : 'transparent'}`);
     if (params.get('shape') === 'circle') document.body.classList.add('shape-circle');
     map.invalidateSize();
   } else {
     wireUi();
+    renderEvent();
   }
 
   await setSource(source);
@@ -834,6 +1005,9 @@ async function init() {
     map.fitBounds(WORLD);
   }
   updateCityLabelVisibility();
+
+  if (crew.length) pollCrew();
+  if (CYCLE) setInterval(cycleZoom, CYCLE_MS);
 
   const routeId = params.get('route');
   if (OVERLAY) {
@@ -854,7 +1028,7 @@ async function init() {
   active.followRoads = roadsAvailable;
   // a route shared by link may belong to another browser, so it is not necessarily in the list
   // Without one, open the event route.
-  const initialId = routeId || routes.find((r) => r.preset)?.id;
+  const initialId = routeId || EVENT.route;
   const initial = initialId ? await fetchJson(`/api/routes/${encodeURIComponent(initialId)}`).catch(() => null) : null;
   if (initial) loadRoute(initial, !params.has('x'));
   else syncRouteForm();
