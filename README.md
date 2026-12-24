@@ -49,7 +49,7 @@ Tiles are downloaded from GitHub on first view and cached in `cache/`; after tha
 
 ### Status bar
 
-`/status.html` is a second overlay: a strip with the percentage driven, country flags, next stop, next border and a clock (time to the start, then time on the road). Add it as a Browser Source at the full stream width, about 120 px high. Parameters: `route` (the event route by default), `tmp` (whose position to use; the crew by default) and `preview`.
+`/status.html` is a second overlay: a strip with the percentage driven, country flags, next stop, next border and a clock (time to the start, then time on the road). Add it as a Browser Source at the full stream width, about 90 px high; its background is transparent. Parameters: `route` (the event route by default), `tmp` (whose position to use; the crew by default) and `preview`.
 
 ## Event settings
 

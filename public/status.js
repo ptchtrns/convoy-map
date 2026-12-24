@@ -10,7 +10,7 @@ const ROUTE = params.get('route') || EVENT.route;
 const PLAYERS = params.get('tmp') ? [params.get('tmp')] : EVENT.crew.map((c) => c.tmp);
 const PLAYER_POLL_MS = 5000;
 const ROUTE_POLL_MS = 60000;
-const FLAG_GAP = 28;
+const FLAG_GAP = 24;
 
 const $ = (id) => document.getElementById(id);
 const countryName = new Intl.DisplayNames(['en'], { type: 'region' });
